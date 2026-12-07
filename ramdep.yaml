@@ -1,0 +1,22 @@
+# Ramon the Deployer
+
+server:
+    - name: TEST-1
+      ip: 192.168.1.1
+      user: foo
+      pwd: feefaa
+
+tasks:
+    - name: Step 1 - STOP SERVICE
+      command: shell
+      execute: systemctl stop myservice
+
+    - name: Step 2 - UPDATE APP
+      command: upload
+      source: myapp
+      destination: /usr/xyz/myapp
+      mode: "0755"
+
+    - name: Step 3 - START SERVICE
+      command: shell
+      execute: systemctl start myservice
