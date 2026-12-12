@@ -146,7 +146,24 @@ func (connection *Connection) RunTask(task *Task) error {
 		return Download(connection.client, source, destination, connection.logger)
 
 	case CommandShell:
-		return connection.runShell(task)
+		return connection.runShell(task.Execute, "$ "+task.Execute, task.Sudo)
+
+	case CommandAddLine:
+		command := addLineCommand(task.File, task.Text)
+
+		return connection.runShell(command, fmt.Sprintf("Add line to %s: %s", task.File, task.Text), task.Sudo)
+
+	case CommandRemoveLine:
+		command := editLinesCommand(task.File, task.CheckType, task.CheckValue, "", false)
+		display := fmt.Sprintf("Remove lines from %s (%s %q)", task.File, task.CheckType, task.CheckValue)
+
+		return connection.runShell(command, display, task.Sudo)
+
+	case CommandReplaceLine:
+		command := editLinesCommand(task.File, task.CheckType, task.CheckValue, task.Text, true)
+		display := fmt.Sprintf("Replace lines in %s (%s %q) with: %s", task.File, task.CheckType, task.CheckValue, task.Text)
+
+		return connection.runShell(command, display, task.Sudo)
 
 	default:
 		return fmt.Errorf("unknown command %q", task.Command)
@@ -154,15 +171,17 @@ func (connection *Connection) RunTask(task *Task) error {
 }
 
 /*
-RunShell executes a shell task in the persistent remote shell.
+RunShell executes a command in the persistent remote shell.
 
 Parameters:
-- task: Shell task to execute.
+- command: Shell command line to execute.
+- display: Text printed before the command runs.
+- sudo: True to run the command with sudo.
 
 Returns:
 - Error when the shell fails or the command exits with a non-zero status.
  */
-func (connection *Connection) runShell(task *Task) error {
+func (connection *Connection) runShell(command string, display string, sudo bool) error {
 	if connection.shell == nil {
 		shell, err := OpenShell(connection.client, connection.logger)
 
@@ -173,12 +192,9 @@ func (connection *Connection) runShell(task *Task) error {
 		connection.shell = shell
 	}
 
-	command := task.Execute
-	display := "$ " + task.Execute
-
-	if task.Sudo {
+	if sudo {
 		command = sudoCommand(command, connection.server.SudoPwd)
-		display = "$ sudo " + task.Execute
+		display = "[sudo] " + display
 	}
 
 	connection.logger.Info("%s", display)

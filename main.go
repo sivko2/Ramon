@@ -10,7 +10,7 @@ import (
 )
 
 // appVersion is the application version.
-const appVersion = "1.0.0"
+const appVersion = "1.1.0"
 
 // defaultTodoFile is the TODO file used when -t is not given.
 const defaultTodoFile = "ramdep.yaml"

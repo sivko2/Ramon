@@ -4,9 +4,11 @@
 new versions of services to Linux servers (mainly Debian) and manage them remotely.
 
 You describe your servers and an ordered list of tasks in a YAML file (the *TODO file*). ramdep connects over SSH
-and runs the tasks on every server: it uploads files, downloads files and runs shell commands.
+and runs the tasks on every server: it uploads files, downloads files, runs shell commands and edits remote text files.
 
 It runs on Windows, macOS and Linux as a single standalone executable.
+
+Current version: **1.1.0** (`ramdep -v` prints it).
 
 ---
 
@@ -28,6 +30,19 @@ It runs on Windows, macOS and Linux as a single standalone executable.
 ## Building
 
 You need [Go](https://go.dev/dl/) 1.26 or newer.
+
+With `make` installed, missing libraries are downloaded automatically:
+
+```
+make              # Install missing libraries, vet and build ramdep
+make test         # Run the tests (Linux / macOS)
+make install      # Install ramdep into the Go bin directory
+make release      # Build for Linux, macOS and Windows into dist/
+make clean        # Remove built files
+make help         # List all targets
+```
+
+Without `make`:
 
 ```
 go build -o ramdep .          # Linux / macOS
@@ -96,7 +111,7 @@ The list can be called `server` or `servers`.
 ### Tasks
 
 Tasks run in the order you write them, from top to bottom. Each task has a `name` and a `command`,
-which is `upload`, `download` or `shell`.
+which is `upload`, `download`, `shell`, `addline`, `removeline` or `replaceline`.
 
 #### Upload (PC → server)
 
@@ -154,6 +169,45 @@ tasks:
 - With `sudo: true`, the sudo password (`sudopwd`) is entered automatically. It never appears in the remote process list.
 - Commands run without a terminal and can't read input. Interactive commands (editors, prompts) are not supported.
 - `/usr/sbin` and `/sbin` are added to `PATH`.
+
+#### Addline, removeline, replaceline (edit a remote text file)
+
+```yaml
+    - name: Enable logging
+      command: addline
+      file: /etc/myapp/app.conf       # Remote text file
+      text: LOG_STATUS=1              # Line added at the end of the file (skipped if already there)
+      sudo: true                      # Optional, default: false
+
+    - name: Drop old setting
+      command: removeline
+      file: /etc/myapp/app.conf
+      checktype: prefix               # exact, prefix, suffix or contains
+      checkvalue: OLD_SETTING=
+
+    - name: Change log level
+      command: replaceline
+      file: /etc/myapp/app.conf
+      checktype: prefix
+      checkvalue: LOG_STATUS=
+      text: LOG_STATUS=10             # Replaces the first matching line
+```
+
+- `checktype` decides which lines match `checkvalue`:
+  - `exact`: the whole line equals `checkvalue`.
+  - `prefix`: the line starts with `checkvalue`.
+  - `suffix`: the line ends with `checkvalue`.
+  - `contains`: the line contains `checkvalue`.
+- `removeline` and `replaceline` change only the **first** matching line. The number of changed lines (0 or 1) is printed.
+  If no line matches, the file stays as it is and the task still succeeds.
+- `addline` skips the line if the file already contains exactly the same line, so running it again changes nothing.
+  If the file doesn't end with a newline, one is added first.
+- `text` and `checkvalue` must be a single line.
+- Values are used as plain text. Characters like `$`, `\`, `/`, `&`, `*` and quotes have no special meaning.
+- The file keeps its owner and mode. All three tasks fail if the file doesn't exist; `addline` never creates a file.
+- These tasks run in the same remote shell as shell tasks, so a relative `file` is relative to the last `cd`.
+- With `sudo: true`, the file is edited as root (e.g. for files in `/etc`).
+- The server needs `awk`, `grep`, `mktemp` and `tail`. Debian installs them by default.
 
 #### The `{server}` placeholder
 
@@ -238,6 +292,7 @@ ramdep exits with **0** when all servers succeeded and **1** when anything faile
 - An SSH server with password authentication enabled (`PasswordAuthentication yes` or keyboard-interactive).
 - The `scp` program, which Debian installs together with `openssh-server`.
 - `sudo` for tasks with `sudo: true`.
+- `awk`, `grep`, `mktemp` and `tail` for `addline`, `removeline` and `replaceline` (installed by default on Debian).
 
 ---
 
@@ -252,9 +307,10 @@ ramdep exits with **0** when all servers succeeded and **1** when anything faile
 | `knownhosts.go` | Checking and saving server keys |
 | `shell.go` | The remote shell that stays open, and sudo |
 | `scp.go` | SCP upload and download |
+| `lineedit.go` | Commands for addline, removeline and replaceline |
 | `logger.go` | Output with server names |
 
-Tests (Linux/macOS) start an in-process SSH server and run shell, upload and download tasks against it:
+Tests (Linux/macOS) start an in-process SSH server and run shell, upload, download and line edit tasks against it:
 
 ```
 go test ./...

@@ -22,6 +22,18 @@ const CommandDownload = "download"
 // CommandShell is the task command type for remote shell execution.
 const CommandShell = "shell"
 
+// CommandAddLine is the task command type for adding a line to a remote text file.
+const CommandAddLine = "addline"
+
+// CommandRemoveLine is the task command type for removing lines from a remote text file.
+const CommandRemoveLine = "removeline"
+
+// CommandReplaceLine is the task command type for replacing lines in a remote text file.
+const CommandReplaceLine = "replaceline"
+
+// commandList lists all task command types for error messages.
+const commandList = "upload, download, shell, addline, removeline or replaceline"
+
 // DefaultSSHPort is the SSH port used when a server has no port defined.
 const DefaultSSHPort = 22
 
@@ -48,7 +60,7 @@ type Server struct {
 type Task struct {
 	// Name is a human readable task name used in the output.
 	Name string `yaml:"name"`
-	// Command is the task type: upload, download or shell.
+	// Command is the task type: upload, download, shell, addline, removeline or replaceline.
 	Command string `yaml:"command"`
 	// Source is the source file or directory (upload and download only).
 	Source string `yaml:"source"`
@@ -56,8 +68,16 @@ type Task struct {
 	Destination string `yaml:"destination"`
 	// Execute is the shell command line (shell only).
 	Execute string `yaml:"execute"`
-	// Sudo runs the shell command with sudo (shell only).
+	// Sudo runs the command with sudo (shell, addline, removeline and replaceline only).
 	Sudo bool `yaml:"sudo"`
+	// File is the remote text file (addline, removeline and replaceline only).
+	File string `yaml:"file"`
+	// CheckType defines how lines are matched: exact, prefix, suffix or contains (removeline and replaceline only).
+	CheckType string `yaml:"checktype"`
+	// CheckValue is the value lines are matched against (removeline and replaceline only).
+	CheckValue string `yaml:"checkvalue"`
+	// Text is the line to add or the replacement line, a single line (addline and replaceline only).
+	Text string `yaml:"text"`
 	// Mode is an optional octal file mode for uploaded files, e.g. "0755" (upload only).
 	Mode string `yaml:"mode"`
 
@@ -241,11 +261,18 @@ func (task *Task) prepare(index int) error {
 			return fmt.Errorf("task %q: 'execute' is missing", task.Name)
 		}
 
+	case CommandAddLine, CommandRemoveLine, CommandReplaceLine:
+		err := task.prepareLineEdit()
+
+		if err != nil {
+			return err
+		}
+
 	case "":
-		return fmt.Errorf("task %q: 'command' is missing (use upload, download or shell)", task.Name)
+		return fmt.Errorf("task %q: 'command' is missing (use %s)", task.Name, commandList)
 
 	default:
-		return fmt.Errorf("task %q: unknown command %q (use upload, download or shell)", task.Name, task.Command)
+		return fmt.Errorf("task %q: unknown command %q (use %s)", task.Name, task.Command, commandList)
 	}
 
 	if task.Mode != "" {
@@ -268,6 +295,47 @@ func (task *Task) prepare(index int) error {
 		if err != nil {
 			return fmt.Errorf("task %q: upload source: %w", task.Name, err)
 		}
+	}
+
+	return nil
+}
+
+/*
+PrepareLineEdit validates an addline, removeline or replaceline task.
+
+Returns:
+- Error describing an invalid or missing value.
+ */
+func (task *Task) prepareLineEdit() error {
+	task.File = strings.TrimSpace(task.File)
+	task.CheckType = strings.ToLower(strings.TrimSpace(task.CheckType))
+
+	if task.File == "" {
+		return fmt.Errorf("task %q: 'file' is missing", task.Name)
+	}
+
+	if task.Command != CommandRemoveLine && task.Text == "" {
+		return fmt.Errorf("task %q: 'text' is missing", task.Name)
+	}
+
+	if strings.ContainsAny(task.Text, "\r\n") || strings.ContainsAny(task.CheckValue, "\r\n") {
+		return fmt.Errorf("task %q: 'text' and 'checkvalue' must be a single line", task.Name)
+	}
+
+	if task.Command == CommandAddLine {
+		return nil
+	}
+
+	if task.CheckValue == "" {
+		return fmt.Errorf("task %q: 'checkvalue' is missing", task.Name)
+	}
+
+	if task.CheckType == "" {
+		return fmt.Errorf("task %q: 'checktype' is missing (use exact, prefix, suffix or contains)", task.Name)
+	}
+
+	if !isCheckType(task.CheckType) {
+		return fmt.Errorf("task %q: unknown 'checktype' %q (use exact, prefix, suffix or contains)", task.Name, task.CheckType)
 	}
 
 	return nil

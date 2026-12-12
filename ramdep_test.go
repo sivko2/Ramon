@@ -305,3 +305,113 @@ Returns:
 func knownHostLine(server *Server) string {
 	return "[" + server.IP + "]:" + strconv.Itoa(server.Port) + " "
 }
+
+/*
+TestLineEdits runs addline, removeline and replaceline tasks against the test server.
+
+Parameters:
+- t: Test context.
+ */
+func TestLineEdits(t *testing.T) {
+	work := t.TempDir()
+	t.Setenv("HOME", filepath.Join(work, "home"))
+	file := filepath.Join(work, "test.txt")
+	os.WriteFile(file, []byte("A=1\nLOG_STATUS=0\nkeep $HOME 'q' \\n\nB=2 # end\nLOG_STATUS=5"), 0o640)
+	os.WriteFile(filepath.Join(work, "empty.txt"), nil, 0o644)
+
+	server := newTestServer(t, startTestServer(t))
+	tasks := []Task{
+		{Command: CommandShell, Execute: "cd " + work},
+		{Command: CommandAddLine, File: "test.txt", Text: `NEW='x' "$y" \t & /|`},
+		{Command: CommandReplaceLine, File: file, CheckType: "prefix", CheckValue: "LOG_STATUS=", Text: "LOG_STATUS=10 & \\1 /"},
+		{Command: CommandRemoveLine, File: file, CheckType: "exact", CheckValue: "A=1"},
+		{Command: CommandRemoveLine, File: file, CheckType: "suffix", CheckValue: "# end"},
+		{Command: CommandReplaceLine, File: file, CheckType: "contains", CheckValue: "$HOME 'q' \\n", Text: "kept"},
+		{Command: CommandRemoveLine, File: file, CheckType: "exact", CheckValue: "not there"},
+		{Command: CommandAddLine, File: file, Text: "kept"},
+		{Command: CommandAddLine, File: "empty.txt", Text: "first"},
+		{Command: CommandAddLine, File: "empty.txt", Text: "first"},
+	}
+	config := &Config{Servers: []Server{*server}, Tasks: tasks}
+
+	for i := range config.Tasks {
+		err := config.Tasks[i].prepare(i + 1)
+
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var stop atomic.Bool
+	err := runServer(config, &config.Servers[0], &stop)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	expected := map[string]string{
+		file:                             "LOG_STATUS=10 & \\1 /\nkept\nLOG_STATUS=5\nNEW='x' \"$y\" \\t & /|\n",
+		filepath.Join(work, "empty.txt"): "first\n",
+	}
+
+	for path, content := range expected {
+		data, err := os.ReadFile(path)
+
+		if err != nil || string(data) != content {
+			t.Errorf("%s: got %q, %v; want %q", path, data, err, content)
+		}
+	}
+
+	info, err := os.Stat(file)
+
+	if err != nil || info.Mode().Perm() != 0o640 {
+		t.Errorf("edited file mode changed: %v %v", info.Mode(), err)
+	}
+
+	connection, err := Connect(server, NewLogger("TEST"))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer connection.Close()
+
+	missing := filepath.Join(work, "missing.txt")
+	failing := []Task{
+		{Command: CommandRemoveLine, File: missing, CheckType: CheckExact, CheckValue: "x"},
+		{Command: CommandReplaceLine, File: missing, CheckType: CheckExact, CheckValue: "x", Text: "y"},
+		{Command: CommandAddLine, File: missing, Text: "y"},
+	}
+
+	for i := range failing {
+		err = connection.RunTask(&failing[i])
+
+		if err == nil {
+			t.Errorf("%s of a missing file succeeded", failing[i].Command)
+		}
+	}
+
+	_, err = os.Stat(missing)
+
+	if err == nil {
+		t.Error("addline created a missing file")
+	}
+
+	invalid := []Task{
+		{Command: CommandAddLine, File: file},
+		{Command: CommandAddLine, Text: "x"},
+		{Command: CommandRemoveLine, File: file, CheckValue: "x"},
+		{Command: CommandRemoveLine, File: file, CheckType: "regex", CheckValue: "x"},
+		{Command: CommandRemoveLine, File: file, CheckType: CheckPrefix},
+		{Command: CommandReplaceLine, File: file, CheckType: CheckPrefix, CheckValue: "x"},
+		{Command: CommandAddLine, File: file, Text: "two\nlines"},
+	}
+
+	for i := range invalid {
+		err = invalid[i].prepare(i + 1)
+
+		if err == nil {
+			t.Errorf("invalid task %+v accepted", invalid[i])
+		}
+	}
+}
